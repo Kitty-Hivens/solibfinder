@@ -8,6 +8,11 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
+import org.slf4j.event.EventRecordingLogger
+import org.slf4j.event.Level
+import org.slf4j.event.SubstituteLoggingEvent
+import org.slf4j.helpers.SubstituteLogger
+import java.util.concurrent.LinkedBlockingQueue
 import java.lang.foreign.Arena
 import java.lang.foreign.SymbolLookup
 import java.nio.file.Files
@@ -98,16 +103,34 @@ class SoLibFinderTest {
         opensLibc(finder(procRoot = proc).open(unknown, arena))
     }
 
-    @Test
-    fun `nothing anywhere gives null`() = Arena.ofConfined().use { arena ->
-        finder().open(unknown, arena).shouldBeNull()
+    /** What a finder logs, by level, for the source left to look at. */
+    private fun levelsLogged(properties: Map<String, String> = emptyMap(), procRoot: Path = dir.resolve("no-proc")): List<Level> {
+        val events = LinkedBlockingQueue<SubstituteLoggingEvent>()
+        val recording = EventRecordingLogger(SubstituteLogger("solibfinder.test", events, false), events)
+        Arena.ofConfined().use { arena ->
+            Finder({ null }, properties::get, procRoot, recording).open(unknown, arena).shouldBeNull()
+        }
+        return events.map { it.level }
     }
 
     @Test
-    fun `a file that is no library is skipped`() = Arena.ofConfined().use { arena ->
+    fun `nothing anywhere gives null, logged as information`() {
+        // An optional library, such as a sound server's client, is often simply not there.
+        levelsLogged() shouldBe listOf(Level.INFO)
+        levelsLogged(procRoot = Files.createDirectories(dir.resolve("empty-proc"))) shouldBe listOf(Level.INFO)
+    }
+
+    @Test
+    fun `a file that is no library is skipped, and that copies were refused is a warning`() {
         val holder = Files.createDirectories(dir.resolve("bad"))
         Files.writeString(holder.resolve(unknown.fileName), "not an ELF file")
-        finder(properties = mapOf("java.library.path" to holder.toString())).open(unknown, arena).shouldBeNull()
+        levelsLogged(properties = mapOf("java.library.path" to holder.toString())) shouldBe listOf(Level.WARN)
+    }
+
+    @Test
+    fun `a property naming a file that does not open is a warning`() {
+        levelsLogged(properties = mapOf(unknown.property to dir.resolve("missing.so").toString())) shouldBe
+            listOf(Level.WARN, Level.INFO)
     }
 }
 

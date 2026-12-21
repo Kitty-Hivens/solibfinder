@@ -30,8 +30,10 @@ import java.nio.file.Path
  *
  * Each candidate is opened with `libraryLookup(path)`, and the first that
  * opens is taken. One that the C library refuses, as one built for another
- * glibc may be, is skipped. When nothing opens, a warning names the property
- * that would fix it.
+ * glibc may be, is skipped. A library found nowhere is logged at info, as it
+ * is the ordinary answer for an optional one. Copies that were found and
+ * refused, or a property that names a file that does not open, are logged as
+ * warnings. Either line names the property that would fix it.
  */
 public object SoLibFinder {
     private val finder = Finder(
@@ -43,7 +45,9 @@ public object SoLibFinder {
 
     /**
      * The opened [library] with its symbols, kept loaded for as long as
-     * [arena] is open, or null when it is not found anywhere, which is logged.
+     * [arena] is open, or null when it is not found anywhere, which is logged,
+     * at info when there was nothing to find and as a warning when copies were
+     * found and refused.
      * Restricted, like the `libraryLookup` it calls: the caller's module needs
      * native access.
      */
@@ -92,10 +96,20 @@ internal class Finder(
             }
         }
 
-        if (refused.isEmpty()) {
-            log.warn(
+        // Not found anywhere is the ordinary answer for an optional library,
+        // such as a sound server's client on a machine without that server, so
+        // it is information. Copies that exist and do not open are a setup
+        // problem worth a warning.
+        if (refused.isEmpty() && !Files.isDirectory(procRoot)) {
+            log.info(
+                "{} is not found by {}. If it is installed elsewhere, set -D{}=/path/to/{}.",
+                library, library.names, library.property, library.fileName,
+            )
+        } else if (refused.isEmpty()) {
+            log.info(
                 "{} is not found: the dynamic linker does not know it by {}, and neither java.library.path, " +
-                    "NIX_LD_LIBRARY_PATH nor any process of this session has it. Set -D{}=/path/to/{}.",
+                    "NIX_LD_LIBRARY_PATH nor any process of this session has it. If it is installed, " +
+                    "set -D{}=/path/to/{}.",
                 library, library.names, library.property, library.fileName,
             )
         } else {
