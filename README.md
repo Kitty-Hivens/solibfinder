@@ -39,7 +39,8 @@ fix it.
 
 `open` is restricted, like the `libraryLookup` it calls. On the class path
 `--enable-native-access=ALL-UNNAMED` covers it. On the module path, grant it
-to `dev.hivens.solibfinder` as well as to your own module.
+to `solibfinder`, the automatic module name of its jar, as well as to your
+own module.
 
 ## Where it looks
 
