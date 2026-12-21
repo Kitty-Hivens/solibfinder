@@ -15,6 +15,14 @@ when it fails does it look further, and it opens the first copy that loads.
 
 Requires JDK 22 or later (`java.lang.foreign`).
 
+## Install
+
+```kotlin
+dependencies {
+    implementation("dev.hivens:solibfinder:0.1.0")
+}
+```
+
 ## Use
 
 ```kotlin
