@@ -1,0 +1,84 @@
+name: CI
+
+# Actions are pinned to a commit, with the version in a comment for Dependabot.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  # Publish runs every job here against the tag before it uploads anything.
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '22'
+  JAVA_DISTRIBUTION: 'temurin'
+
+jobs:
+  build:
+    # The finder's tests are Linux only. On Windows and macOS this builds the
+    # jar and checks that the tests skip instead of failing.
+    name: Build & test (${{ matrix.name }})
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build + test
+        run: ./gradlew build --stacktrace
+      - name: Open libdbus by name
+        if: runner.os == 'Linux'
+        run: ./gradlew liveCheck --stacktrace
+
+  nixos:
+    # What a plain jar meets on NixOS: a headless JDK from nixpkgs, whose C
+    # library reads no system library cache, so libdbus is not found by name,
+    # and a process from nixpkgs that has libdbus open from the Nix store. The
+    # check first makes sure the name finds nothing, then opens libdbus
+    # through the finder.
+    name: NixOS-like runtime
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Get a headless JDK and dbus from nixpkgs
+        run: |
+          echo "NIX_JAVA=$(nix build --no-link --print-out-paths nixpkgs#jdk25_headless)/bin/java" >> "$GITHUB_ENV"
+          for p in $(nix build --no-link --print-out-paths nixpkgs#dbus); do
+            if [ -x "$p/bin/dbus-monitor" ]; then echo "NIX_DBUS=$p" >> "$GITHUB_ENV"; fi
+          done
+      - name: Open libdbus the way NixOS needs it
+        run: |
+          bus="$RUNNER_TEMP/bus.sock"
+          dbus-daemon --session --address="unix:path=$bus" --fork
+          DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" "$NIX_DBUS/bin/dbus-monitor" --session > /dev/null &
+          sleep 1
+          ./gradlew liveCheck -PcheckJava="$NIX_JAVA" -PexpectUnknownName --stacktrace
