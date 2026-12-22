@@ -3,7 +3,7 @@
 All notable changes to solibfinder will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [0.1.1]
 
 ### Changed
 - A library found nowhere is logged at info instead of as a warning, as it is
