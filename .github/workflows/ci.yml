@@ -52,9 +52,10 @@ jobs:
   nixos:
     # What a plain jar meets on NixOS: a headless JDK from nixpkgs, whose C
     # library reads no system library cache, so libdbus is not found by name,
-    # and a process from nixpkgs that has libdbus open from the Nix store. The
-    # check first makes sure the name finds nothing, then opens libdbus
-    # through the finder.
+    # and processes from nixpkgs that have libdbus open from the Nix store.
+    # The check first makes sure the name finds nothing, then opens libdbus
+    # through the finder and makes sure the copy came from the store. Both bus
+    # processes are nixpkgs ones, so no copy of the runner's own is mapped.
     name: NixOS-like runtime
     timeout-minutes: 30
     runs-on: ubuntu-latest
@@ -73,12 +74,12 @@ jobs:
         run: |
           echo "NIX_JAVA=$(nix build --no-link --print-out-paths nixpkgs#jdk25_headless)/bin/java" >> "$GITHUB_ENV"
           for p in $(nix build --no-link --print-out-paths nixpkgs#dbus); do
-            if [ -x "$p/bin/dbus-monitor" ]; then echo "NIX_DBUS=$p" >> "$GITHUB_ENV"; fi
+            if [ -x "$p/bin/dbus-monitor" ] && [ -x "$p/bin/dbus-daemon" ]; then echo "NIX_DBUS=$p" >> "$GITHUB_ENV"; fi
           done
       - name: Open libdbus the way NixOS needs it
         run: |
           bus="$RUNNER_TEMP/bus.sock"
-          dbus-daemon --session --address="unix:path=$bus" --fork
+          "$NIX_DBUS/bin/dbus-daemon" --config-file="$NIX_DBUS/share/dbus-1/session.conf" --address="unix:path=$bus" --fork
           DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" "$NIX_DBUS/bin/dbus-monitor" --session > /dev/null &
           sleep 1
-          ./gradlew liveCheck -PcheckJava="$NIX_JAVA" -PexpectUnknownName --stacktrace
+          ./gradlew liveCheck -PcheckJava="$NIX_JAVA" -PexpectUnknownName -PexpectFrom=/nix/store/ --stacktrace
