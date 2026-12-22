@@ -33,14 +33,14 @@ val lookup: SymbolLookup? = SoLibFinder.open(SystemLibrary.DBUS, arena)
 SymbolLookup lookup = SoLibFinder.open(SystemLibrary.DBUS, arena);
 ```
 
-The library stays loaded for as long as `arena` is open. `null` means it was
-found nowhere, which is logged through SLF4J with what was tried and how to
-fix it.
+The library stays loaded for as long as `arena` is open. `null` means no copy
+opened, because none was found or every one found was refused, which is
+logged through SLF4J with what was tried and how to fix it.
 
 `open` is restricted, like the `libraryLookup` it calls. On the class path
 `--enable-native-access=ALL-UNNAMED` covers it. On the module path, grant it
-to `solibfinder`, the automatic module name of its jar, as well as to your
-own module.
+to `solibfinder`, the module name its jar declares, as well as to your own
+module. Without it `open` logs a warning naming the flag and returns `null`.
 
 ## Where it looks
 
@@ -50,9 +50,12 @@ own module.
    `libraryLookup` does not, and packagers often set them.
 4. The directories in `NIX_LD_LIBRARY_PATH`, which NixOS sets where nix-ld is
    enabled.
-5. The copy other processes of the session have open, read from their
+5. The copy other processes of the same user have open, read from their
    `/proc/<pid>/maps`. On a desktop the library is nearly always open
-   somewhere, and that copy is built for the system it runs on.
+   somewhere, and that copy is built for the system it runs on. Opening a
+   library runs its code, so a copy is taken only when it belongs to root or
+   to this user and nobody else may write to it. That matters for a process
+   running as root, which can read every user's memory maps.
 
 A copy the C library refuses, as one built for another glibc or with
 dependencies the linker cannot find is, is skipped for the next one.
@@ -77,8 +80,9 @@ Other libraries are described with `SystemLibrary(fileName, names, property)`.
 ## Scope
 
 Only libraries the system provides, loaded by soname. solibfinder ships no
-native code and unpacks none. On macOS and Windows the names in step 1 are all
-there is to it, and the later steps find nothing.
+native code and unpacks none. On macOS and Windows there is no `/proc` and no
+`NIX_LD_LIBRARY_PATH`, so the names, the property and `java.library.path` are
+all there is to it.
 
 ## License
 

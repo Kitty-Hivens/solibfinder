@@ -17,6 +17,8 @@ import java.lang.foreign.Arena
 import java.lang.foreign.SymbolLookup
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * Each source on its own, with the others empty. The library is this
@@ -41,11 +43,15 @@ class SoLibFinderTest {
     /** A name for the C library that nothing but the source under test knows. */
     private val unknown = SystemLibrary("libsolibfinder-test.so.1", listOf("solibfinder-no-such-library"), "solibfinder.test.path")
 
+    /** The user this test runs as, as the files it makes say. */
+    private val uid: Int get() = Finder.uidOf(dir)!!
+
     private fun finder(
         environment: Map<String, String> = emptyMap(),
         properties: Map<String, String> = emptyMap(),
         procRoot: Path = dir.resolve("no-proc"),
-    ) = Finder(environment::get, properties::get, procRoot, log)
+        ownUid: Int? = uid,
+    ) = Finder(environment::get, properties::get, procRoot, log) { ownUid }
 
     /** A directory holding the C library under [unknown]'s file name. */
     private fun libraryDirectory(): Path {
@@ -88,19 +94,40 @@ class SoLibFinderTest {
         opensLibc(finder(environment = mapOf("NIX_LD_LIBRARY_PATH" to libraryDirectory().toString())).open(unknown, arena))
     }
 
-    @Test
-    fun `another process has the library mapped`() = Arena.ofConfined().use { arena ->
+    /** A fake `/proc` where process 300 has [library] mapped, beside two that have not. */
+    private fun procMapping(library: Path): Path {
         val proc = dir.resolve("proc")
         // One process this user may not read, one without the library, one with it.
         Files.createDirectories(proc.resolve("1"))
         Files.createDirectories(proc.resolve("200")).resolve("maps").let {
             Files.writeString(it, "7f0000000000-7f0000001000 r--p 00000000 00:00 0    [heap]\n")
         }
-        val holder = libraryDirectory().resolve(unknown.fileName)
         Files.createDirectories(proc.resolve("300")).resolve("maps").let {
-            Files.writeString(it, "7f1234560000-7f1234588000 r--p 00000000 103:02 4567    $holder\n")
+            Files.writeString(it, "7f1234560000-7f1234588000 r--p 00000000 103:02 4567    $library\n")
         }
-        opensLibc(finder(procRoot = proc).open(unknown, arena))
+        return proc
+    }
+
+    @Test
+    fun `another process has the library mapped`() = Arena.ofConfined().use { arena ->
+        opensLibc(finder(procRoot = procMapping(libraryDirectory().resolve(unknown.fileName))).open(unknown, arena))
+    }
+
+    @Test
+    fun `a process of another user is not looked at`() = Arena.ofConfined().use { arena ->
+        val proc = procMapping(libraryDirectory().resolve(unknown.fileName))
+        finder(procRoot = proc, ownUid = uid + 1).open(unknown, arena).shouldBeNull()
+    }
+
+    @Test
+    fun `a mapped copy others may write to is not opened`() = Arena.ofConfined().use { arena ->
+        // A copy of the C library this user owns, so its mode is the one thing that changes.
+        val copy = Files.createDirectories(dir.resolve("own")).resolve(unknown.fileName)
+        Files.copy(libc, copy, StandardCopyOption.REPLACE_EXISTING)
+        Files.setPosixFilePermissions(copy, PosixFilePermissions.fromString("rwxrwxr-x"))
+        finder(procRoot = procMapping(copy)).open(unknown, arena).shouldBeNull()
+        Files.setPosixFilePermissions(copy, PosixFilePermissions.fromString("rwxr-xr-x"))
+        opensLibc(finder(procRoot = procMapping(copy)).open(unknown, arena))
     }
 
     /** What a finder logs, by level, for the source left to look at. */
@@ -108,9 +135,9 @@ class SoLibFinderTest {
         val events = LinkedBlockingQueue<SubstituteLoggingEvent>()
         val recording = EventRecordingLogger(SubstituteLogger("solibfinder.test", events, false), events)
         Arena.ofConfined().use { arena ->
-            Finder({ null }, properties::get, procRoot, recording).open(unknown, arena).shouldBeNull()
+            Finder({ null }, properties::get, procRoot, recording) { uid }.open(unknown, arena).shouldBeNull()
         }
-        return events.map { it.level }
+        return events.map { it.level }.filter { it != Level.DEBUG }
     }
 
     @Test
@@ -131,6 +158,13 @@ class SoLibFinderTest {
     fun `a property naming a file that does not open is a warning`() {
         levelsLogged(properties = mapOf(unknown.property to dir.resolve("missing.so").toString())) shouldBe
             listOf(Level.WARN, Level.INFO)
+        levelsLogged(properties = mapOf(unknown.property to "bad\u0000path")) shouldBe listOf(Level.WARN, Level.INFO)
+    }
+
+    @Test
+    fun `a path another process maps that does not exist here is not counted as refused`() {
+        // Such as a Flatpak app's, which names the file inside its own sandbox.
+        levelsLogged(procRoot = procMapping(dir.resolve("elsewhere").resolve(unknown.fileName))) shouldBe listOf(Level.INFO)
     }
 }
 

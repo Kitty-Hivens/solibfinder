@@ -55,11 +55,15 @@ tasks.register<JavaExec>("liveCheck") {
     val checkJava = providers.gradleProperty("checkJava")
     if (checkJava.isPresent) setExecutable(checkJava.get())
     if (providers.gradleProperty("expectUnknownName").isPresent) args("--expect-unknown-name")
+    providers.gradleProperty("expectFrom").orNull?.let { args("--expect-from", it) }
 }
 
 tasks.withType<Jar>().configureEach {
     manifest {
         attributes(
+            // Pinned, so a packager renaming the jar does not rename the
+            // module that --enable-native-access has to name.
+            "Automatic-Module-Name" to "solibfinder",
             "Implementation-Title" to "solibfinder",
             "Implementation-Version" to project.version,
             "Implementation-Vendor" to "Kitty-Hivens",
