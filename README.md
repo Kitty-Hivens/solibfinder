@@ -19,7 +19,7 @@ Requires JDK 22 or later (`java.lang.foreign`).
 
 ```kotlin
 dependencies {
-    implementation("dev.hivens:solibfinder:0.1.1")
+    implementation("dev.hivens:solibfinder:0.1.2")
 }
 ```
 
